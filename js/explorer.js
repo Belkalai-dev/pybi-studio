@@ -1,0 +1,407 @@
+/* ====================================================================
+   PyBI Studio – Data Explorer Studio (explorer.js)
+   Searchable Table, Column Profiling, Quality Scorecard,
+   Column Inspector with Histograms, and Correlation Matrix Heatmap
+   ==================================================================== */
+
+let explorerCurrentPage = 1;
+const EXPLORER_PAGE_SIZE = 25;
+let explorerSearchQuery = '';
+let explorerSortCol = null;
+let explorerSortAsc = true;
+
+function renderExplorer() {
+    if (!AppState.dataset) return;
+
+    // Render Preview with interactive search, pagination, sort
+    renderExplorerPreview();
+
+    // Render Column Profiles
+    renderExplorerProfiles();
+
+    // Render Quality Report
+    renderExplorerQuality();
+
+    // Render Column Inspector
+    renderExplorerInspector();
+}
+
+// ============ TAB 1: PREVIEW ============
+function renderExplorerPreview() {
+    const container = document.getElementById('explorerPreview');
+    if (!container || !AppState.dataset) return;
+
+    let filtered = [...AppState.dataset];
+    if (explorerSearchQuery.trim()) {
+        const q = explorerSearchQuery.toLowerCase();
+        filtered = filtered.filter(row => {
+            return AppState.columns.some(col => String(row[col] ?? '').toLowerCase().includes(q));
+        });
+    }
+
+    if (explorerSortCol) {
+        filtered.sort((a, b) => {
+            const va = a[explorerSortCol] ?? '';
+            const vb = b[explorerSortCol] ?? '';
+            if (typeof va === 'number' && typeof vb === 'number') {
+                return explorerSortAsc ? va - vb : vb - va;
+            }
+            return explorerSortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+        });
+    }
+
+    const totalRows = filtered.length;
+    const totalPages = Math.ceil(totalRows / EXPLORER_PAGE_SIZE) || 1;
+    if (explorerCurrentPage > totalPages) explorerCurrentPage = totalPages;
+    const startIdx = (explorerCurrentPage - 1) * EXPLORER_PAGE_SIZE;
+    const pageRows = filtered.slice(startIdx, startIdx + EXPLORER_PAGE_SIZE);
+
+    let html = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+            <div class="search-bar" style="max-width:320px;padding:6px 12px;">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="explorerSearchInput" placeholder="Filter rows in preview..." value="${explorerSearchQuery}" oninput="onExplorerSearch(this.value)">
+            </div>
+            <div style="font-size:13px;color:var(--muted);">
+                Showing <b>${Math.min(startIdx + 1, totalRows)} - ${Math.min(startIdx + EXPLORER_PAGE_SIZE, totalRows)}</b> of <b>${totalRows.toLocaleString()}</b> rows
+                ${explorerSearchQuery ? `(filtered from ${AppState.dataset.length.toLocaleString()})` : ''}
+            </div>
+        </div>
+
+        <div class="data-table-container">
+            <table>
+                <thead>
+                    <tr>
+                        ${AppState.columns.map(c => `
+                            <th onclick="onExplorerSort('${c}')" style="cursor:pointer;" title="Click to sort by ${c}">
+                                <div style="display:flex;align-items:center;gap:6px;">
+                                    <span>${c}</span>
+                                    ${explorerSortCol === c ? `<i class="fa-solid fa-arrow-${explorerSortAsc ? 'up' : 'down'}" style="color:var(--accent);font-size:10px;"></i>` : ''}
+                                    <span class="profile-card-type ${AppState.types[c] || 'string'}" style="font-size:9px;">${AppState.types[c] || 'str'}</span>
+                                </div>
+                            </th>
+                        `).join('')}
+                    </tr>
+                </thead>
+                <tbody>
+                    ${pageRows.map(row => `
+                        <tr>
+                            ${AppState.columns.map(c => {
+                                let v = row[c];
+                                if (v === null || v === undefined || v === '') return '<td><span style="color:var(--red);opacity:.6;font-style:italic;">null</span></td>';
+                                if (typeof v === 'number') return `<td>${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>`;
+                                return `<td>${v}</td>`;
+                            }).join('')}
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;">
+            <div style="font-size:12px;color:var(--muted);">Page ${explorerCurrentPage} of ${totalPages}</div>
+            <div style="display:flex;gap:6px;">
+                <button class="btn-sm" onclick="setExplorerPage(${explorerCurrentPage - 1})" ${explorerCurrentPage <= 1 ? 'disabled style="opacity:.4;cursor:default;"' : ''}><i class="fa-solid fa-chevron-left"></i> Previous</button>
+                <button class="btn-sm" onclick="setExplorerPage(${explorerCurrentPage + 1})" ${explorerCurrentPage >= totalPages ? 'disabled style="opacity:.4;cursor:default;"' : ''}>Next <i class="fa-solid fa-chevron-right"></i></button>
+            </div>
+        </div>
+    `;
+
+    container.innerHTML = html;
+}
+
+function onExplorerSearch(val) {
+    explorerSearchQuery = val;
+    explorerCurrentPage = 1;
+    renderExplorerPreview();
+}
+
+function onExplorerSort(col) {
+    if (explorerSortCol === col) {
+        explorerSortAsc = !explorerSortAsc;
+    } else {
+        explorerSortCol = col;
+        explorerSortAsc = true;
+    }
+    renderExplorerPreview();
+}
+
+function setExplorerPage(p) {
+    explorerCurrentPage = p;
+    renderExplorerPreview();
+}
+
+// ============ TAB 2: COLUMN PROFILE ============
+function renderExplorerProfiles() {
+    const container = document.getElementById('explorerProfile');
+    if (!container || !AppState.dataset) return;
+
+    let html = '<div class="profile-grid">';
+    AppState.columns.forEach(col => {
+        const type = AppState.types[col] || 'categorical';
+        const vals = AppState.dataset.map(r => r[col]).filter(v => v !== null && v !== undefined && v !== '');
+        const missing = AppState.dataset.length - vals.length;
+        const missingPct = ((missing / AppState.dataset.length) * 100).toFixed(1);
+        const unique = new Set(vals).size;
+
+        let statsHtml = '';
+        if (type === 'numeric') {
+            const nums = vals.map(Number).filter(n => !isNaN(n)).sort((a,b) => a-b);
+            if (nums.length) {
+                const min = nums[0];
+                const max = nums[nums.length - 1];
+                const mean = nums.reduce((a,b) => a+b, 0) / nums.length;
+                const median = nums[Math.floor(nums.length / 2)];
+                statsHtml = `
+                    <div class="profile-stat"><span>Min</span><b>${min.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
+                    <div class="profile-stat"><span>Max</span><b>${max.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
+                    <div class="profile-stat"><span>Mean</span><b>${mean.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
+                    <div class="profile-stat"><span>Median</span><b>${median.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
+                `;
+            }
+        } else {
+            // Show top category
+            const freqs = {};
+            vals.forEach(v => freqs[v] = (freqs[v] || 0) + 1);
+            const top = Object.entries(freqs).sort((a,b) => b[1] - a[1])[0];
+            if (top) {
+                statsHtml = `
+                    <div class="profile-stat"><span>Top category</span><b>${top[0]}</b></div>
+                    <div class="profile-stat"><span>Top count</span><b>${top[1]} (${((top[1]/vals.length)*100).toFixed(1)}%)</b></div>
+                `;
+            }
+        }
+
+        html += `
+            <div class="profile-card">
+                <div class="profile-card-title">
+                    <span>${col}</span>
+                    <span class="profile-card-type ${type}">${type}</span>
+                </div>
+                <div class="profile-stat"><span>Missing</span><b style="${missing > 0 ? 'color:var(--orange);' : ''}">${missing} (${missingPct}%)</b></div>
+                <div class="profile-stat"><span>Unique</span><b>${unique.toLocaleString()}</b></div>
+                ${statsHtml}
+            </div>
+        `;
+    });
+    html += '</div>';
+    container.innerHTML = html;
+}
+
+// ============ TAB 3: QUALITY REPORT ============
+function renderExplorerQuality() {
+    const container = document.getElementById('explorerQuality');
+    if (!container || !AppState.dataset) return;
+
+    const data = AppState.dataset;
+    const cols = AppState.columns;
+    const totalCells = data.length * cols.length;
+
+    let missing = 0;
+    data.forEach(r => cols.forEach(c => { if (r[c] === null || r[c] === undefined || r[c] === '') missing++; }));
+    const completePct = totalCells > 0 ? (((totalCells - missing) / totalCells) * 100).toFixed(1) : 100;
+
+    const seen = new Set();
+    let dupes = 0;
+    data.forEach(r => { const k = JSON.stringify(r); if (seen.has(k)) dupes++; seen.add(k); });
+
+    // Clean columns vs problematic columns
+    const cleanCols = cols.filter(c => data.every(r => r[c] !== null && r[c] !== undefined && r[c] !== ''));
+    const problemCols = cols.filter(c => !cleanCols.includes(c));
+
+    let html = `
+        <div class="kpi-row" style="margin-bottom:24px;">
+            <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-label">Completeness</span><span class="kpi-icon"><i class="fa-solid fa-shield-heart"></i></span></div>
+                <div class="kpi-value ${completePct >= 95 ? 'text-good' : completePct >= 80 ? 'text-warn' : 'text-bad'}">${completePct}%</div>
+                <div class="quality-meter"><div class="quality-bar"><div class="quality-bar-fill ${completePct >= 95 ? 'good' : completePct >= 80 ? 'warn' : 'bad'}" style="width:${completePct}%"></div></div></div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-label">Clean Columns</span><span class="kpi-icon"><i class="fa-solid fa-circle-check"></i></span></div>
+                <div class="kpi-value">${cleanCols.length} / ${cols.length}</div>
+                <div class="kpi-sub">100% complete fields</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-label">Duplicate Rows</span><span class="kpi-icon"><i class="fa-solid fa-clone"></i></span></div>
+                <div class="kpi-value ${dupes > 0 ? 'text-warn' : ''}">${dupes.toLocaleString()}</div>
+                <div class="kpi-sub">${((dupes/(data.length||1))*100).toFixed(1)}% of rows</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-top"><span class="kpi-label">Memory Footprint</span><span class="kpi-icon"><i class="fa-solid fa-hard-drive"></i></span></div>
+                <div class="kpi-value">~${Math.round((JSON.stringify(data).length) / 1024)} KB</div>
+                <div class="kpi-sub">In-memory JSON</div>
+            </div>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+            <h3><i class="fa-solid fa-diagram-project" style="color:var(--accent);"></i> Correlation Matrix Heatmap</h3>
+            <p class="text-muted" style="margin-bottom:14px;">Pearson correlation r (-1 to +1) between numeric variables.</p>
+            <div id="correlationHeatmapContainer" class="table-responsive"></div>
+        </div>
+    `;
+
+    container.innerHTML = html;
+    renderCorrelationHeatmap();
+}
+
+function renderCorrelationHeatmap() {
+    const container = document.getElementById('correlationHeatmapContainer');
+    if (!container || !AppState.dataset) return;
+
+    const numCols = AppState.columns.filter(c => AppState.types[c] === 'numeric');
+    if (numCols.length < 2) {
+        container.innerHTML = '<p class="text-muted">Need at least 2 numeric columns to compute correlations.</p>';
+        return;
+    }
+
+    let html = '<table style="text-align:center;"><thead><tr><th></th>';
+    numCols.forEach(c => html += `<th>${c}</th>`);
+    html += '</tr></thead><tbody>';
+
+    numCols.forEach(c1 => {
+        html += `<tr><td style="text-align:left;font-weight:600;">${c1}</td>`;
+        numCols.forEach(c2 => {
+            const r = c1 === c2 ? 1.0 : computePearson(c1, c2);
+            const absR = Math.abs(r);
+            let bg;
+            if (c1 === c2) {
+                bg = 'rgba(109,140,255,0.4)';
+            } else if (r > 0) {
+                bg = `rgba(53,201,139,${(absR * 0.6).toFixed(2)})`;
+            } else {
+                bg = `rgba(251,113,133,${(absR * 0.6).toFixed(2)})`;
+            }
+            html += `<td style="background:${bg};font-weight:600;font-size:12px;padding:10px;" title="${c1} vs ${c2}: r = ${r}">${r.toFixed(2)}</td>`;
+        });
+        html += '</tr>';
+    });
+    html += '</tbody></table>';
+    container.innerHTML = html;
+}
+
+function computePearson(col1, col2) {
+    const pairs = [];
+    AppState.dataset.forEach(r => {
+        const v1 = parseFloat(r[col1]);
+        const v2 = parseFloat(r[col2]);
+        if (!isNaN(v1) && !isNaN(v2)) pairs.push([v1, v2]);
+    });
+    const n = pairs.length;
+    if (n < 2) return 0;
+    let s1 = 0, s2 = 0, s1sq = 0, s2sq = 0, pSum = 0;
+    for (const [x, y] of pairs) {
+        s1 += x; s2 += y;
+        s1sq += x * x; s2sq += y * y;
+        pSum += x * y;
+    }
+    const num = pSum - (s1 * s2 / n);
+    const den = Math.sqrt((s1sq - (s1 * s1 / n)) * (s2sq - (s2 * s2 / n)));
+    return den === 0 ? 0 : num / den;
+}
+
+// ============ TAB 4: COLUMN INSPECTOR ============
+function renderExplorerInspector() {
+    const container = document.getElementById('explorerColumn');
+    if (!container || !AppState.dataset) return;
+
+    let html = `
+        <div style="display:flex;align-items:center;gap:16px;margin-bottom:20px;">
+            <label style="font-weight:600;">Select Column:</label>
+            <select id="inspectorColSelect" class="form-select" style="max-width:280px;" onchange="inspectColumn(this.value)">
+                ${AppState.columns.map(c => `<option value="${c}">${c} (${AppState.types[c] || 'str'})</option>`).join('')}
+            </select>
+        </div>
+        <div id="inspectorContent"></div>
+    `;
+    container.innerHTML = html;
+    if (AppState.columns.length) {
+        inspectColumn(AppState.columns[0]);
+    }
+}
+
+function inspectColumn(col) {
+    const container = document.getElementById('inspectorContent');
+    if (!container || !AppState.dataset) return;
+
+    const type = AppState.types[col] || 'categorical';
+    const vals = AppState.dataset.map(r => r[col]).filter(v => v !== null && v !== undefined && v !== '');
+
+    let html = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+            <div class="card">
+                <h3><i class="fa-solid fa-chart-column"></i> Distribution Chart</h3>
+                <div style="height:320px;position:relative;margin-top:10px;">
+                    <canvas id="inspectorChart"></canvas>
+                </div>
+            </div>
+            <div class="card">
+                <h3><i class="fa-solid fa-list-check"></i> Statistics & Distribution Summary</h3>
+                <div id="inspectorStatsTable" style="margin-top:14px;"></div>
+            </div>
+        </div>
+    `;
+    container.innerHTML = html;
+
+    if (type === 'numeric') {
+        const nums = vals.map(Number).filter(n => !isNaN(n)).sort((a,b) => a-b);
+        if (nums.length) {
+            const min = nums[0];
+            const max = nums[nums.length - 1];
+            const sum = nums.reduce((a,b) => a+b, 0);
+            const mean = sum / nums.length;
+            const mid = Math.floor(nums.length / 2);
+            const median = nums.length % 2 === 0 ? (nums[mid - 1] + nums[mid]) / 2 : nums[mid];
+            const q1 = nums[Math.floor(nums.length * 0.25)];
+            const q3 = nums[Math.floor(nums.length * 0.75)];
+            const variance = nums.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / nums.length;
+            const std = Math.sqrt(variance);
+
+            document.getElementById('inspectorStatsTable').innerHTML = `
+                <div class="summary-row"><span class="summary-label">Count</span><span class="summary-value">${nums.length.toLocaleString()}</span></div>
+                <div class="summary-row"><span class="summary-label">Mean</span><span class="summary-value">${mean.toLocaleString(undefined,{maximumFractionDigits:3})}</span></div>
+                <div class="summary-row"><span class="summary-label">Std Dev</span><span class="summary-value">${std.toLocaleString(undefined,{maximumFractionDigits:3})}</span></div>
+                <div class="summary-row"><span class="summary-label">Min</span><span class="summary-value">${min.toLocaleString()}</span></div>
+                <div class="summary-row"><span class="summary-label">25% (Q1)</span><span class="summary-value">${q1.toLocaleString()}</span></div>
+                <div class="summary-row"><span class="summary-label">50% (Median)</span><span class="summary-value">${median.toLocaleString()}</span></div>
+                <div class="summary-row"><span class="summary-label">75% (Q3)</span><span class="summary-value">${q3.toLocaleString()}</span></div>
+                <div class="summary-row"><span class="summary-label">Max</span><span class="summary-value">${max.toLocaleString()}</span></div>
+                <div class="summary-row"><span class="summary-label">Interquartile Range (IQR)</span><span class="summary-value">${(q3 - q1).toFixed(2)}</span></div>
+            `;
+
+            // Draw Histogram
+            const bins = 10;
+            const step = (max - min) / bins || 1;
+            const counts = Array(bins).fill(0);
+            const labels = [];
+            for (let b = 0; b < bins; b++) {
+                labels.push(`${(min + b * step).toFixed(1)}`);
+            }
+            nums.forEach(n => {
+                let idx = Math.floor((n - min) / step);
+                if (idx >= bins) idx = bins - 1;
+                counts[idx]++;
+            });
+            renderChart('inspectorChart', 'bar', labels, counts, `${col} Frequency Histogram`);
+        }
+    } else {
+        // Categorical
+        const freqs = {};
+        vals.forEach(v => freqs[v] = (freqs[v] || 0) + 1);
+        const sorted = Object.entries(freqs).sort((a,b) => b[1] - a[1]);
+        const top10 = sorted.slice(0, 10);
+
+        document.getElementById('inspectorStatsTable').innerHTML = `
+            <div class="summary-row"><span class="summary-label">Distinct Categories</span><span class="summary-value">${sorted.length.toLocaleString()}</span></div>
+            <div class="summary-row"><span class="summary-label">Total Valid Values</span><span class="summary-value">${vals.length.toLocaleString()}</span></div>
+            <h4 style="margin:14px 0 8px;">Top Categories:</h4>
+            ${top10.map(([cat, c]) => `
+                <div class="summary-row">
+                    <span class="summary-label">${cat}</span>
+                    <span class="summary-value">${c} (${((c/vals.length)*100).toFixed(1)}%)</span>
+                </div>
+            `).join('')}
+        `;
+
+        renderChart('inspectorChart', 'bar', top10.map(t => t[0]), top10.map(t => t[1]), `${col} Top Categories`);
+    }
+}
