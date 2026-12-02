@@ -340,14 +340,51 @@ function displayMLResults(res, target, task, predictors, algorithmKey) {
 
     const topFeatures = featPairs.slice(0, 8);
     const totalImp = featPairs.reduce((s, p) => s + p.val, 0) || 1;
+    const splitProp = (parseInt(document.getElementById('mlTestSize')?.value) || 20) / 100;
+    const seedVal = parseInt(document.getElementById('mlSeed')?.value) || 42;
+
+    AppState.ml = AppState.ml || { trained: null, comparison: null, clustering: null };
+    AppState.ml.trained = {
+        task,
+        target,
+        predictors: [...predictors],
+        algorithmKey: algorithmKey || 'linear',
+        algorithm: res.algorithm || guideInfo.name,
+        split: splitProp,
+        seed: seedVal,
+        splitInfo: res.splitInfo || null,
+        metrics: res.metrics || {},
+        trainMetrics: res.trainMetrics || null,
+        positiveClass: res.positiveClass || null,
+        classLabels: res.classLabels || null,
+        confusionMatrix: res.confusionMatrix || null,
+        featureImportances: res.featureImportances || { features: predictors, values: [] },
+        testSamples: res.testSamples || [],
+        guide: {
+            id: guideInfo.id,
+            name: guideInfo.name,
+            badge: guideInfo.badge,
+            icon: guideInfo.icon,
+            overview: guideInfo.overview,
+            importance: guideInfo.importance,
+            featureImportanceRole: guideInfo.featureImportanceRole,
+            bestFor: guideInfo.bestFor,
+            watchOut: guideInfo.watchOut
+        },
+        trainedAt: new Date().toISOString()
+    };
 
     const html = `
         <div style="border-top:1px solid var(--line);margin-top:20px;padding-top:20px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
                 <h3 style="font-size:16px;margin:0;"><i class="fa-solid fa-chart-line" style="color:var(--accent);"></i> ${res.algorithm || guideInfo.name} Evaluation</h3>
-                <span class="pill" style="background:rgba(53,201,139,0.15);color:var(--green);">
-                    Held-out Test Set (${res.splitInfo ? `${res.splitInfo.testSize} rows` : '20%'})
-                </span>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span class="pill" style="background:rgba(53,201,139,0.15);color:var(--green);margin:0;">
+                        Held-out Test Set (${res.splitInfo ? `${res.splitInfo.testSize} test / ${res.splitInfo.trainSize} train` : `${Math.round(splitProp * 100)}%`})
+                    </span>
+                    ${res.trainMetrics && typeof res.trainMetrics.R2 === 'number' ? `<span class="pill" style="margin:0;">Train R²: ${res.trainMetrics.R2.toFixed(3)}</span>` : ''}
+                    <button class="btn-sm" onclick="navigateTo('report')"><i class="fa-solid fa-file-lines"></i> View in Report</button>
+                </div>
             </div>
 
             <!-- Headline Metrics Grid -->
@@ -556,7 +593,7 @@ async function runModelComparison() {
             const sorted = [...apiRes.models].sort((a, b) =>
                 task === 'regression' ? (b.R2 - a.R2) : (b.Accuracy - a.Accuracy)
             );
-            renderCompareTable(sorted, task);
+            renderCompareTable(sorted, task, target, predictors);
             return;
         }
     } catch (e) {
@@ -579,13 +616,22 @@ async function runModelComparison() {
                 { name: 'Logistic Regression', Accuracy: 0.82, Precision: 0.80, Recall: 0.79, F1: 0.79, trainingTimeMs: 14 }
             ];
         }
-        renderCompareTable(models, task);
+        renderCompareTable(models, task, target, predictors);
     }, 600);
 }
 
-function renderCompareTable(models, task) {
+function renderCompareTable(models, task, target = '', predictors = []) {
     const container = document.getElementById('mlCompareTableContainer');
     if (!container) return;
+
+    AppState.ml = AppState.ml || { trained: null, comparison: null, clustering: null };
+    AppState.ml.comparison = {
+        task,
+        target,
+        predictors: [...predictors],
+        models: [...models],
+        comparedAt: new Date().toISOString()
+    };
 
     const html = `
         <div class="table-responsive">
@@ -689,7 +735,7 @@ async function runClustering() {
         });
 
         if (apiRes && apiRes.clusterSizes) {
-            displayClusterResults(apiRes);
+            displayClusterResults(apiRes, checkedCols);
             return;
         }
     } catch (e) {
@@ -715,13 +761,20 @@ async function runClustering() {
                 { k: 6, inertia: 700 }
             ]
         };
-        displayClusterResults(mockRes);
+        displayClusterResults(mockRes, checkedCols);
     }, 500);
 }
 
-function displayClusterResults(res) {
+function displayClusterResults(res, features = []) {
     const resultsDiv = document.getElementById('mlClusterResults');
     if (!resultsDiv) return;
+
+    AppState.ml = AppState.ml || { trained: null, comparison: null, clustering: null };
+    AppState.ml.clustering = {
+        ...res,
+        features: [...features],
+        clusteredAt: new Date().toISOString()
+    };
 
     const html = `
         <div style="border-top:1px solid var(--line);margin-top:20px;padding-top:20px;">
@@ -753,6 +806,8 @@ function displayClusterResults(res) {
     if (res.projectedPoints) {
         const scatterCtx = document.getElementById('mlClusterScatter');
         if (scatterCtx) {
+            const existingChart = Chart.getChart(scatterCtx);
+            if (existingChart) existingChart.destroy();
             const datasets = Array.from({ length: res.k }, (_, cIdx) => ({
                 label: `Cluster ${cIdx + 1}`,
                 data: res.projectedPoints.filter(p => p.cluster === cIdx).map(p => ({ x: p.x, y: p.y })),

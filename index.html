@@ -6,8 +6,8 @@
     <title>PyBI Studio – BI · ML Workspace</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="css/style.css?v=2.2">
-    <link rel="stylesheet" href="css/pages.css?v=2.2">
+    <link rel="stylesheet" href="css/style.css?v=2.3">
+    <link rel="stylesheet" href="css/pages.css?v=2.3">
 </head>
 <body>
     <div class="app-container">
@@ -390,7 +390,7 @@
                 <section class="page" id="page-report">
                     <div class="eyebrow">Intelligence</div>
                     <div class="page-title-text">Report Builder</div>
-                    <p class="page-sub">Compose several independent charts, reorder them, save the configuration as JSON and reload it.</p>
+                    <p class="page-sub">Compose independent charts, include full Machine Learning model insights &amp; metrics, save as JSON, or export HTML &amp; PDF reports.</p>
 
                     <div class="card">
                         <div class="form-group">
@@ -402,10 +402,13 @@
                             <button class="btn-secondary" onclick="generateStarterCharts()"><i class="fa-solid fa-wand-magic-sparkles"></i> Starter charts</button>
                             <button class="btn-secondary" onclick="exportReportJSON()"><i class="fa-solid fa-download"></i> Save as JSON</button>
                             <button class="btn-secondary" onclick="exportReportHTML()"><i class="fa-solid fa-file-export"></i> Export HTML</button>
+                            <button class="btn-primary" onclick="exportReportPDF()"><i class="fa-solid fa-file-pdf"></i> Export PDF</button>
+                            <label class="toggle-label" style="margin-left:auto;"><input type="checkbox" id="reportIncludeModelToggle" checked onchange="renderReportPage()"> Include ML Model Info</label>
                         </div>
                         <div id="reportChartsList">
                             <p class="text-muted">The report is empty. Add a chart from the Visualization page or here.</p>
                         </div>
+                        <div id="reportModelSection" style="margin-top: 24px;"></div>
                     </div>
                 </section>
 
@@ -529,16 +532,17 @@
         </main>
     </div><!-- /.app-container -->
 
-    <!-- Chart.js CDN -->
+    <!-- Chart.js & jsPDF CDNs -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="js/api.js?v=2.2"></script>
-    <script src="js/app.js?v=2.2"></script>
-    <script src="js/charts.js?v=2.2"></script>
-    <script src="js/data.js?v=2.2"></script>
-    <script src="js/explorer.js?v=2.2"></script>
-    <script src="js/visualization.js?v=2.2"></script>
-    <script src="js/kpis.js?v=2.2"></script>
-    <script src="js/report.js?v=2.2"></script>
-    <script src="js/ml.js?v=2.2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="js/api.js?v=2.3"></script>
+    <script src="js/app.js?v=2.3"></script>
+    <script src="js/charts.js?v=2.3"></script>
+    <script src="js/data.js?v=2.3"></script>
+    <script src="js/explorer.js?v=2.3"></script>
+    <script src="js/visualization.js?v=2.3"></script>
+    <script src="js/kpis.js?v=2.3"></script>
+    <script src="js/report.js?v=2.3"></script>
+    <script src="js/ml.js?v=2.3"></script>
 </body>
 </html>

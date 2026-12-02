@@ -15,6 +15,11 @@ const AppState = {
     kpis: [],
     activeFilters: {},
     opsLog: [],
+    ml: {
+        trained: null,
+        comparison: null,
+        clustering: null
+    },
     settings: {
         mode: 'midnight',
         accent: 'Indigo',
@@ -238,6 +243,7 @@ function resetSession() {
     AppState.kpis = [];
     AppState.activeFilters = {};
     AppState.opsLog = [];
+    AppState.ml = { trained: null, comparison: null, clustering: null };
     AppState.currentVizData = null;
     ['kpi-records', 'kpi-missing', 'kpi-duplicates', 'kpi-complete'].forEach(id => {
         const el = document.getElementById(id);

@@ -208,6 +208,7 @@ function renderExplorerQuality() {
     // Clean columns vs problematic columns
     const cleanCols = cols.filter(c => data.every(r => r[c] !== null && r[c] !== undefined && r[c] !== ''));
     const problemCols = cols.filter(c => !cleanCols.includes(c));
+    const numCols = cols.filter(c => AppState.types[c] === 'numeric');
 
     let html = `
         <div class="kpi-row" style="margin-bottom:24px;">
@@ -219,7 +220,7 @@ function renderExplorerQuality() {
             <div class="kpi-card">
                 <div class="kpi-top"><span class="kpi-label">Clean Columns</span><span class="kpi-icon"><i class="fa-solid fa-circle-check"></i></span></div>
                 <div class="kpi-value">${cleanCols.length} / ${cols.length}</div>
-                <div class="kpi-sub">100% complete fields</div>
+                <div class="kpi-sub">${problemCols.length === 0 ? '100% complete fields' : `${problemCols.length} column(s) with missing values`}</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-top"><span class="kpi-label">Duplicate Rows</span><span class="kpi-icon"><i class="fa-solid fa-clone"></i></span></div>
@@ -234,9 +235,12 @@ function renderExplorerQuality() {
         </div>
 
         <div class="card" style="margin-top:20px;">
-            <h3><i class="fa-solid fa-diagram-project" style="color:var(--accent);"></i> Correlation Matrix Heatmap</h3>
-            <p class="text-muted" style="margin-bottom:14px;">Pearson correlation r (-1 to +1) between numeric variables.</p>
-            <div id="correlationHeatmapContainer" class="table-responsive"></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+                <h3 style="margin-bottom:0;"><i class="fa-solid fa-diagram-project" style="color:var(--accent);"></i> Correlation Matrix Heatmap</h3>
+                <span class="pill" style="margin:0;">${numCols.length} numeric variable${numCols.length === 1 ? '' : 's'}</span>
+            </div>
+            <p class="text-muted" style="margin-bottom:14px;">Pearson correlation r (-1 to +1) between numeric variables. Scroll horizontally to inspect all columns.</p>
+            <div id="correlationHeatmapContainer" class="table-responsive corr-matrix-wrap"></div>
         </div>
     `;
 
@@ -254,12 +258,12 @@ function renderCorrelationHeatmap() {
         return;
     }
 
-    let html = '<table style="text-align:center;"><thead><tr><th></th>';
-    numCols.forEach(c => html += `<th>${c}</th>`);
+    let html = '<table class="corr-matrix-table"><thead><tr><th>Variable</th>';
+    numCols.forEach(c => html += `<th title="${c}">${c}</th>`);
     html += '</tr></thead><tbody>';
 
     numCols.forEach(c1 => {
-        html += `<tr><td style="text-align:left;font-weight:600;">${c1}</td>`;
+        html += `<tr><td title="${c1}">${c1}</td>`;
         numCols.forEach(c2 => {
             const r = c1 === c2 ? 1.0 : computePearson(c1, c2);
             const absR = Math.abs(r);
@@ -271,7 +275,7 @@ function renderCorrelationHeatmap() {
             } else {
                 bg = `rgba(251,113,133,${(absR * 0.6).toFixed(2)})`;
             }
-            html += `<td style="background:${bg};font-weight:600;font-size:12px;padding:10px;" title="${c1} vs ${c2}: r = ${r}">${r.toFixed(2)}</td>`;
+            html += `<td style="background:${bg};font-weight:600;" title="${c1} vs ${c2}: r = ${r.toFixed(4)}">${r.toFixed(2)}</td>`;
         });
         html += '</tr>';
     });
@@ -327,7 +331,7 @@ function inspectColumn(col) {
     const vals = AppState.dataset.map(r => r[col]).filter(v => v !== null && v !== undefined && v !== '');
 
     let html = `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:20px;">
             <div class="card">
                 <h3><i class="fa-solid fa-chart-column"></i> Distribution Chart</h3>
                 <div style="height:320px;position:relative;margin-top:10px;">
