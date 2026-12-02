@@ -12,6 +12,7 @@ const AppState = {
     columns: [],
     types: {},
     charts: [],
+    vizBoard: [],
     kpis: [],
     activeFilters: {},
     opsLog: [],
@@ -55,6 +56,7 @@ function navigateTo(page) {
     } else if (page === 'visualization') {
         if (typeof initVisualizationStudio === 'function') initVisualizationStudio();
         if (AppState.dataset && typeof populateVizSelects === 'function') populateVizSelects();
+        if (typeof renderVizBoard === 'function') renderVizBoard();
     } else if (page === 'kpis' && AppState.dataset) {
         if (typeof populateKPISelects === 'function') populateKPISelects();
     } else if (page === 'report') {
@@ -240,6 +242,7 @@ function resetSession() {
     AppState.columns = [];
     AppState.types = {};
     AppState.charts = [];
+    AppState.vizBoard = [];
     AppState.kpis = [];
     AppState.activeFilters = {};
     AppState.opsLog = [];

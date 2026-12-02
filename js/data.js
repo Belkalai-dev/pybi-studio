@@ -352,6 +352,8 @@ function renderCleaningOverview() {
     let dupes = 0;
     data.forEach(r => { const k = JSON.stringify(r); if (seen.has(k)) dupes++; seen.add(k); });
 
+    const allStats = cols.map(c => computeColumnStats(c));
+
     let html = `
         <div class="kpi-row" style="margin-bottom:20px;">
             <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Current Rows</span></div><div class="kpi-value">${data.length.toLocaleString()}</div></div>
@@ -361,9 +363,298 @@ function renderCleaningOverview() {
         </div>
         <h3><i class="fa-solid fa-table"></i> Cleaned Data Preview</h3>
         <div id="cleanTablePreview" style="margin-top:12px;"></div>
+
+        <h3 style="margin-top:24px;"><i class="fa-solid fa-square-root-variable"></i> Column Statistics Summary (Min, Median, Mean, Std Dev, Quartiles)</h3>
+        <p class="text-muted" style="margin-bottom:10px;">Live descriptive statistics calculated on the current working dataset.</p>
+        <div class="table-responsive" style="max-height:360px;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Column</th>
+                        <th>Type</th>
+                        <th>Valid</th>
+                        <th>Missing</th>
+                        <th>Unique</th>
+                        <th>Min</th>
+                        <th>Q1 (25%)</th>
+                        <th>Median (50%)</th>
+                        <th>Mean</th>
+                        <th>Q3 (75%)</th>
+                        <th>Max</th>
+                        <th>Std Dev</th>
+                        <th>IQR</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${allStats.map(s => `
+                        <tr>
+                            <td><b>${escapeDataHtml(s.column)}</b></td>
+                            <td><span class="profile-card-type ${s.type}" style="font-size:9px;">${escapeDataHtml(s.type)}</span></td>
+                            <td>${s.validCount.toLocaleString()}</td>
+                            <td style="${s.missing > 0 ? 'color:var(--orange);font-weight:600;' : ''}">${s.missing.toLocaleString()} (${s.pct}%)</td>
+                            <td>${s.unique.toLocaleString()}</td>
+                            <td>${s.min !== null ? formatImputeValue(Number(s.min.toFixed(3))) : '—'}</td>
+                            <td>${s.q1 !== null ? formatImputeValue(Number(s.q1.toFixed(3))) : '—'}</td>
+                            <td>${s.median !== null ? formatImputeValue(Number(s.median.toFixed(3))) : '—'}</td>
+                            <td>${s.mean !== null ? formatImputeValue(Number(s.mean.toFixed(3))) : '—'}</td>
+                            <td>${s.q3 !== null ? formatImputeValue(Number(s.q3.toFixed(3))) : '—'}</td>
+                            <td>${s.max !== null ? formatImputeValue(Number(s.max.toFixed(3))) : '—'}</td>
+                            <td>${s.std !== null ? formatImputeValue(Number(s.std.toFixed(3))) : '—'}</td>
+                            <td>${s.iqr !== null ? formatImputeValue(Number(s.iqr.toFixed(3))) : '—'}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        </div>
     `;
     container.innerHTML = html;
     renderDataTable('cleanTablePreview', data, cols, 15);
+}
+
+function isMissingCellValue(v) {
+    return v === null || v === undefined || v === '' || (typeof v === 'number' && isNaN(v));
+}
+
+function escapeDataHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatImputeValue(val) {
+    if (val === null || val === undefined) return '—';
+    if (typeof val === 'number') {
+        return Number.isInteger(val) ? val.toLocaleString() : val.toLocaleString(undefined, { maximumFractionDigits: 4 });
+    }
+    return `'${String(val)}'`;
+}
+
+function computeColumnStats(col) {
+    const data = AppState.dataset || [];
+    const type = AppState.types[col] || 'categorical';
+    const validVals = [];
+    let missingCount = 0;
+    let placeholderCount = 0;
+    const placeholders = new Set(['unknown', 'n/a', 'na', 'none', 'null', '-', '?']);
+
+    data.forEach(r => {
+        const v = r[col];
+        if (isMissingCellValue(v)) {
+            missingCount++;
+        } else {
+            validVals.push(v);
+            if (typeof v === 'string' && placeholders.has(v.trim().toLowerCase())) {
+                placeholderCount++;
+            }
+        }
+    });
+
+    const missingPct = data.length ? ((missingCount / data.length) * 100).toFixed(1) : '0.0';
+    let min = null;
+    let max = null;
+    let q1 = null;
+    let q3 = null;
+    let iqr = null;
+    let range = null;
+    let sum = null;
+    let mean = null;
+    let median = null;
+    let variance = null;
+    let std = null;
+    let skewness = null;
+    let zerosCount = 0;
+    let negativesCount = 0;
+
+    if (type === 'numeric') {
+        const nums = validVals.map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
+        const n = nums.length;
+        if (n > 0) {
+            min = nums[0];
+            max = nums[n - 1];
+            range = max - min;
+            sum = nums.reduce((a, b) => a + b, 0);
+            mean = sum / n;
+            const mid = Math.floor(n / 2);
+            median = n % 2 === 0 ? (nums[mid - 1] + nums[mid]) / 2 : nums[mid];
+            q1 = nums[Math.floor((n - 1) * 0.25)];
+            q3 = nums[Math.floor((n - 1) * 0.75)];
+            iqr = q3 - q1;
+            variance = nums.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / n;
+            std = Math.sqrt(variance);
+            skewness = std > 0 ? (nums.reduce((acc, v) => acc + Math.pow((v - mean) / std, 3), 0) / n) : 0;
+            zerosCount = nums.filter(v => v === 0).length;
+            negativesCount = nums.filter(v => v < 0).length;
+        }
+    }
+
+    const counts = {};
+    const rawByKey = {};
+    validVals.forEach(v => {
+        const key = String(v);
+        counts[key] = (counts[key] || 0) + 1;
+        if (!(key in rawByKey)) rawByKey[key] = v;
+    });
+    const sortedKeys = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+    const topKey = sortedKeys[0];
+    const leastKey = sortedKeys.length > 1 ? sortedKeys[sortedKeys.length - 1] : undefined;
+    const mode = topKey !== undefined ? rawByKey[topKey] : (type === 'numeric' ? 0 : 'Unknown');
+    const modeFreq = topKey !== undefined ? counts[topKey] : 0;
+    const modePct = validVals.length ? ((modeFreq / validVals.length) * 100).toFixed(1) : '0.0';
+    const leastCommon = leastKey !== undefined ? rawByKey[leastKey] : null;
+    const leastCount = leastKey !== undefined ? counts[leastKey] : 0;
+
+    return {
+        column: col,
+        type,
+        totalRows: data.length,
+        validCount: validVals.length,
+        missing: missingCount,
+        pct: missingPct,
+        placeholderCount,
+        unique: sortedKeys.length,
+        min,
+        q1,
+        median,
+        mean,
+        q3,
+        max,
+        iqr,
+        range,
+        sum,
+        variance,
+        std,
+        skewness,
+        zerosCount,
+        negativesCount,
+        mode,
+        modeFreq,
+        modePct,
+        leastCommon,
+        leastCount,
+        firstValid: validVals.length ? validVals[0] : (type === 'numeric' ? 0 : 'Unknown')
+    };
+}
+
+function computeColumnImputeInfo(col) {
+    const s = computeColumnStats(col);
+    const constantDefault = s.type === 'numeric' ? 0 : 'Unknown';
+
+    let recommendedStrat = 'constant';
+    let recommendedReason = `Uses ${formatImputeValue(constantDefault)} as a safe fallback`;
+    if (s.type === 'numeric' && s.mean !== null && s.median !== null) {
+        if (s.std > 0 && Math.abs(s.mean - s.median) > 0.15 * s.std) {
+            recommendedStrat = 'median';
+            recommendedReason = 'Skewed distribution / outliers detected — Median is safer';
+        } else {
+            recommendedStrat = 'mean';
+            recommendedReason = 'Balanced numeric distribution — Mean preserves average';
+        }
+    } else if (s.validCount && s.modeFreq > 1 && (s.modeFreq / s.validCount) >= 0.25) {
+        recommendedStrat = 'mode';
+        recommendedReason = `Dominant value (${((s.modeFreq / s.validCount) * 100).toFixed(0)}%) — Mode preserves common label`;
+    } else {
+        recommendedStrat = 'constant';
+        recommendedReason = `No dominant category — replaces missing with ${formatImputeValue(constantDefault)}`;
+    }
+
+    return {
+        ...s,
+        constantDefault,
+        recommendedStrat,
+        recommendedReason
+    };
+}
+
+function resolveFillValue(info, strat, customValueInput = '') {
+    if (strat === 'mean') {
+        if (info.type !== 'numeric' || info.mean === null) {
+            return { applicable: false, fill: null, label: 'Skipped (non-numeric)', warning: 'Mean only applies to numeric columns' };
+        }
+        const rounded = Number(info.mean.toFixed(4));
+        return { applicable: true, fill: rounded, label: formatImputeValue(rounded) };
+    }
+    if (strat === 'median') {
+        if (info.type !== 'numeric' || info.median === null) {
+            return { applicable: false, fill: null, label: 'Skipped (non-numeric)', warning: 'Median only applies to numeric columns' };
+        }
+        const rounded = Number(info.median.toFixed(4));
+        return { applicable: true, fill: rounded, label: formatImputeValue(rounded) };
+    }
+    if (strat === 'mode') {
+        return { applicable: true, fill: info.mode, label: formatImputeValue(info.mode) };
+    }
+    if (strat === 'constant') {
+        const trimmed = String(customValueInput ?? '').trim();
+        let fill = info.constantDefault;
+        if (trimmed !== '') {
+            fill = (info.type === 'numeric' && !isNaN(Number(trimmed))) ? Number(trimmed) : trimmed;
+        }
+        return { applicable: true, fill, label: formatImputeValue(fill) };
+    }
+    if (strat === 'forward_fill') {
+        return {
+            applicable: true,
+            fill: info.firstValid,
+            label: `Previous valid (fallback: ${formatImputeValue(info.firstValid)})`
+        };
+    }
+    return { applicable: false, fill: null, label: 'Drop rows' };
+}
+
+function updateMissingPreview() {
+    const previewBox = document.getElementById('missingPreviewBox');
+    const customWrap = document.getElementById('missingCustomValueWrap');
+    const colSel = document.getElementById('missingTargetCol');
+    const stratSel = document.getElementById('missingStrategy');
+    const customInput = document.getElementById('missingCustomValue');
+    if (!previewBox || !colSel || !stratSel || !AppState.dataset) return;
+
+    const col = colSel.value;
+    const strat = stratSel.value;
+    if (customWrap) {
+        customWrap.style.display = strat === 'constant' ? 'block' : 'none';
+    }
+
+    const customVal = customInput ? customInput.value : '';
+    const targetCols = col === '(all)' ? AppState.columns : [col];
+    const infos = targetCols.map(c => computeColumnImputeInfo(c)).filter(i => i.missing > 0);
+
+    if (!infos.length) {
+        previewBox.innerHTML = `<span style="color:var(--green);"><i class="fa-solid fa-circle-check"></i> No missing values in the selected target (${escapeDataHtml(col)}).</span>`;
+        return;
+    }
+
+    if (strat === 'drop') {
+        const rowsToDrop = AppState.dataset.filter(r => targetCols.some(c => isMissingCellValue(r[c]))).length;
+        previewBox.innerHTML = `
+            <i class="fa-solid fa-triangle-exclamation" style="color:var(--orange);"></i>
+            <b>Detected Action Preview:</b> Will drop <b>${rowsToDrop.toLocaleString()}</b> row(s) containing missing values in <b>${escapeDataHtml(col)}</b>.
+        `;
+        return;
+    }
+
+    const previewItems = infos.map(info => {
+        const res = resolveFillValue(info, strat, customVal);
+        const badgeStyle = res.applicable
+            ? 'color:var(--accent);font-weight:700;'
+            : 'color:var(--orange);font-weight:600;';
+        return `<span class="chip" style="margin:2px 6px 2px 0;">
+            <b>${escapeDataHtml(info.column)}</b> (${info.missing} cells) → <span style="${badgeStyle}">${escapeDataHtml(res.label)}</span>
+        </span>`;
+    });
+
+    const hasWarning = infos.some(info => !resolveFillValue(info, strat, customVal).applicable);
+    previewBox.innerHTML = `
+        <div style="margin-bottom:6px;">
+            <i class="fa-solid fa-wand-magic-sparkles" style="color:var(--accent);"></i>
+            <b>Detected Replacement Preview (${escapeDataHtml(strat.replace('_', ' '))}):</b>
+        </div>
+        <div>${previewItems.join('')}</div>
+        ${hasWarning ? `<div style="margin-top:6px;font-size:12px;color:var(--orange);">Note: Mean/Median only apply to numeric columns. Non-numeric columns are skipped — choose Mode or Constant ('Unknown') for text columns.</div>` : ''}
+    `;
 }
 
 function renderCleaningMissing() {
@@ -371,114 +662,245 @@ function renderCleaningMissing() {
     if (!container || !AppState.dataset) return;
 
     const cols = AppState.columns;
-    const missingStats = cols.map(c => {
-        const count = AppState.dataset.filter(r => r[c] === null || r[c] === undefined || r[c] === '').length;
-        return { column: c, missing: count, pct: ((count / AppState.dataset.length) * 100).toFixed(1) };
-    }).filter(s => s.missing > 0);
+    const allInfos = cols.map(c => computeColumnImputeInfo(c));
+    const missingStats = allInfos.filter(s => s.missing > 0);
 
     let html = `
-        <div style="margin-bottom:20px;">
-            <h3><i class="fa-solid fa-filter-circle-xmark" style="color:var(--orange);"></i> Handle Missing Values</h3>
-            <p class="text-muted">Impute missing entries or remove rows containing nulls.</p>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:20px;">
+            <div>
+                <h3><i class="fa-solid fa-filter-circle-xmark" style="color:var(--orange);"></i> Handle Missing Values</h3>
+                <p class="text-muted">Auto-detect missing cells, preview the exact replacement value (Mean, Median, Mode, or 'Unknown'), and apply per column or across all columns.</p>
+            </div>
+            ${missingStats.length > 0 ? `
+                <button class="btn-secondary" onclick="applyRecommendedMissingAll()">
+                    <i class="fa-solid fa-sparkles"></i> Auto-Fix All (${missingStats.length} col${missingStats.length === 1 ? '' : 's'})
+                </button>
+            ` : ''}
         </div>
-        <div class="form-row" style="margin-bottom:16px;">
+        <div class="form-row" style="margin-bottom:12px;">
             <div class="form-group" style="flex:1;">
                 <label>Target Column</label>
-                <select id="missingTargetCol" class="form-select">
-                    <option value="(all)">(All columns with missing values)</option>
-                    ${cols.map(c => `<option value="${c}">${c}</option>`).join('')}
+                <select id="missingTargetCol" class="form-select" onchange="updateMissingPreview()">
+                    <option value="(all)">(All columns with missing values — ${missingStats.length})</option>
+                    ${allInfos.map(info => `<option value="${escapeDataHtml(info.column)}">${escapeDataHtml(info.column)} (${info.type}${info.missing > 0 ? ` · ${info.missing} missing` : ' · clean'})</option>`).join('')}
                 </select>
             </div>
             <div class="form-group" style="flex:1;">
                 <label>Cleaning Strategy</label>
-                <select id="missingStrategy" class="form-select">
-                    <option value="drop">Drop rows with missing values</option>
-                    <option value="mean">Impute with Mean (Numeric only)</option>
+                <select id="missingStrategy" class="form-select" onchange="updateMissingPreview()">
                     <option value="median">Impute with Median (Numeric only)</option>
+                    <option value="mean">Impute with Mean (Numeric only)</option>
                     <option value="mode">Impute with Most Frequent (Mode)</option>
-                    <option value="constant">Impute with Constant Value (0 or 'Unknown')</option>
+                    <option value="constant">Impute with Constant ('Unknown' / 0 / Custom)</option>
                     <option value="forward_fill">Forward fill (Carry last valid value)</option>
+                    <option value="drop">Drop rows with missing values</option>
                 </select>
+            </div>
+            <div class="form-group" id="missingCustomValueWrap" style="flex:1;display:none;">
+                <label>Custom Replacement Value (optional)</label>
+                <input type="text" id="missingCustomValue" class="form-input" placeholder="Default: 0 (numeric) or Unknown (text)" oninput="updateMissingPreview()">
             </div>
             <div class="form-group" style="display:flex;align-items:flex-end;">
                 <button class="btn-primary" onclick="applyMissingStrategy()"><i class="fa-solid fa-wand-magic-sparkles"></i> Apply Strategy</button>
             </div>
         </div>
+        <div id="missingPreviewBox" class="explain" style="margin-bottom:18px;"></div>
     `;
 
     if (missingStats.length === 0) {
         html += `<div class="alert info" style="background:rgba(53,201,139,0.1);border-color:var(--green);color:var(--green);"><i class="fa-solid fa-circle-check"></i> Great job! This dataset has zero missing values.</div>`;
     } else {
         html += `
-            <h4>Columns with missing values:</h4>
+            <h4>Detected Columns with Missing Values &amp; Candidate Replacements:</h4>
             <div class="table-responsive" style="margin-top:10px;">
                 <table>
-                    <thead><tr><th>Column</th><th>Missing Cells</th><th>Missing %</th><th>Action</th></tr></thead>
+                    <thead>
+                        <tr>
+                            <th>Column</th>
+                            <th>Missing</th>
+                            <th>Detected Mean</th>
+                            <th>Detected Median</th>
+                            <th>Detected Mode</th>
+                            <th>Suggested Replacement</th>
+                            <th>Quick Actions</th>
+                        </tr>
+                    </thead>
                     <tbody>
-                        ${missingStats.map(s => `
-                            <tr>
-                                <td><b>${s.column}</b></td>
-                                <td style="color:var(--orange);font-weight:600;">${s.missing.toLocaleString()}</td>
-                                <td>${s.pct}%</td>
-                                <td><button class="btn-sm" onclick="quickDropMissing('${s.column}')">Drop missing rows</button></td>
-                            </tr>
-                        `).join('')}
+                        ${missingStats.map(s => {
+                            const sugRes = resolveFillValue(s, s.recommendedStrat);
+                            return `
+                                <tr>
+                                    <td>
+                                        <b>${escapeDataHtml(s.column)}</b>
+                                        <div><span class="profile-card-type ${s.type}" style="font-size:9px;">${escapeDataHtml(s.type)}</span></div>
+                                        ${s.placeholderCount > 0 ? `<div style="font-size:10px;color:var(--muted);margin-top:2px;">+${s.placeholderCount} 'Unknown'/N/A</div>` : ''}
+                                    </td>
+                                    <td style="color:var(--orange);font-weight:600;">${s.missing.toLocaleString()} (${s.pct}%)</td>
+                                    <td>
+                                        ${s.mean !== null ? formatImputeValue(Number(s.mean.toFixed(4))) : '<span class="text-muted">N/A</span>'}
+                                        ${s.std !== null ? `<div style="font-size:10px;color:var(--muted);">Std: ${formatImputeValue(Number(s.std.toFixed(3)))}</div>` : ''}
+                                    </td>
+                                    <td>
+                                        ${s.median !== null ? formatImputeValue(Number(s.median.toFixed(4))) : '<span class="text-muted">N/A</span>'}
+                                        ${s.min !== null && s.max !== null ? `<div style="font-size:10px;color:var(--muted);">Min: ${formatImputeValue(Number(s.min.toFixed(2)))} · Max: ${formatImputeValue(Number(s.max.toFixed(2)))}</div>` : ''}
+                                    </td>
+                                    <td>${escapeDataHtml(formatImputeValue(s.mode))}</td>
+                                    <td>
+                                        <span class="chip" style="background:rgba(53,201,139,0.14);color:var(--green);">${escapeDataHtml(s.recommendedStrat.toUpperCase())}: ${escapeDataHtml(sugRes.label)}</span>
+                                        <div style="font-size:10.5px;color:var(--muted);margin-top:3px;">${escapeDataHtml(s.recommendedReason)}</div>
+                                    </td>
+                                    <td>
+                                        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                                            <button class="btn-sm" onclick="applyQuickImpute('${escapeDataHtml(s.column)}', '${s.recommendedStrat}')">Use ${s.recommendedStrat}</button>
+                                            ${s.type !== 'numeric' ? `<button class="btn-sm" onclick="applyQuickImpute('${escapeDataHtml(s.column)}', 'constant', 'Unknown')">Use 'Unknown'</button>` : ''}
+                                            <button class="btn-sm" onclick="quickDropMissing('${escapeDataHtml(s.column)}')">Drop rows</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('')}
                     </tbody>
                 </table>
             </div>
         `;
     }
+
+    html += `
+        <details style="margin-top:18px;">
+            <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--muted);">
+                <i class="fa-solid fa-table-list"></i> Detected Replacement &amp; Statistics Reference for All ${allInfos.length} Columns (Min / Median / Mean / Std / Max / Mode)
+            </summary>
+            <div class="table-responsive" style="margin-top:10px;max-height:320px;">
+                <table>
+                    <thead><tr><th>Column</th><th>Type</th><th>Missing</th><th>Min</th><th>Median</th><th>Mean</th><th>Std Dev</th><th>Max</th><th>Mode</th><th>Constant Fallback</th></tr></thead>
+                    <tbody>
+                        ${allInfos.map(s => `
+                            <tr>
+                                <td><b>${escapeDataHtml(s.column)}</b></td>
+                                <td><span class="profile-card-type ${s.type}" style="font-size:9px;">${escapeDataHtml(s.type)}</span></td>
+                                <td>${s.missing.toLocaleString()}</td>
+                                <td>${s.min !== null ? formatImputeValue(Number(s.min.toFixed(3))) : '—'}</td>
+                                <td>${s.median !== null ? formatImputeValue(Number(s.median.toFixed(4))) : '—'}</td>
+                                <td>${s.mean !== null ? formatImputeValue(Number(s.mean.toFixed(4))) : '—'}</td>
+                                <td>${s.std !== null ? formatImputeValue(Number(s.std.toFixed(3))) : '—'}</td>
+                                <td>${s.max !== null ? formatImputeValue(Number(s.max.toFixed(3))) : '—'}</td>
+                                <td>${escapeDataHtml(formatImputeValue(s.mode))}</td>
+                                <td>${escapeDataHtml(formatImputeValue(s.constantDefault))}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    `;
+
     container.innerHTML = html;
+    if (missingStats.length > 0) {
+        const firstMissing = missingStats[0];
+        const colSel = document.getElementById('missingTargetCol');
+        const stratSel = document.getElementById('missingStrategy');
+        if (colSel && stratSel) {
+            stratSel.value = firstMissing.recommendedStrat;
+        }
+    }
+    updateMissingPreview();
+}
+
+function applyImputeToColumn(targetCol, strat, customValueInput = '') {
+    const info = computeColumnImputeInfo(targetCol);
+    if (info.missing === 0) return { imputed: 0, skipped: false };
+
+    const res = resolveFillValue(info, strat, customValueInput);
+    if (!res.applicable) {
+        return { imputed: 0, skipped: true, reason: res.warning };
+    }
+
+    let imputed = 0;
+    let lastVal = res.fill;
+    AppState.dataset.forEach(row => {
+        if (isMissingCellValue(row[targetCol])) {
+            row[targetCol] = strat === 'forward_fill' ? lastVal : res.fill;
+            imputed++;
+        } else {
+            lastVal = row[targetCol];
+        }
+    });
+
+    if (imputed > 0) {
+        AppState.opsLog.push({
+            type: 'Impute',
+            details: `Imputed ${imputed} cells in '${targetCol}' using ${strat} (${res.label})`,
+            time: new Date().toLocaleTimeString()
+        });
+    }
+    return { imputed, skipped: false, label: res.label };
+}
+
+function applyQuickImpute(column, strat, customValue = '') {
+    if (!AppState.dataset) return;
+    const outcome = applyImputeToColumn(column, strat, customValue);
+    if (outcome.skipped) {
+        showToast(outcome.reason || `Skipped ${column}`, 'fa-triangle-exclamation');
+        return;
+    }
+    showToast(`Replaced ${outcome.imputed} cell(s) in ${column} with ${outcome.label}`);
+    AppState.workingDataset = AppState.dataset;
+    updateDatasetCard();
+    renderCleaning();
+    if (typeof renderExplorer === 'function') renderExplorer();
+}
+
+function applyRecommendedMissingAll() {
+    if (!AppState.dataset) return;
+    let totalImputed = 0;
+    let colsUpdated = 0;
+    AppState.columns.forEach(col => {
+        const info = computeColumnImputeInfo(col);
+        if (info.missing > 0) {
+            const outcome = applyImputeToColumn(col, info.recommendedStrat);
+            if (outcome.imputed > 0) {
+                totalImputed += outcome.imputed;
+                colsUpdated++;
+            }
+        }
+    });
+    AppState.workingDataset = AppState.dataset;
+    updateDatasetCard();
+    renderCleaning();
+    if (typeof renderExplorer === 'function') renderExplorer();
+    showToast(`Auto-fixed ${totalImputed} missing cell(s) across ${colsUpdated} column(s)`);
 }
 
 function applyMissingStrategy() {
     if (!AppState.dataset) return;
     const col = document.getElementById('missingTargetCol').value;
     const strat = document.getElementById('missingStrategy').value;
+    const customVal = document.getElementById('missingCustomValue')?.value || '';
     const beforeRows = AppState.dataset.length;
 
     if (strat === 'drop') {
         if (col === '(all)') {
-            AppState.dataset = AppState.dataset.filter(r => AppState.columns.every(c => r[c] !== null && r[c] !== undefined && r[c] !== ''));
+            AppState.dataset = AppState.dataset.filter(r => AppState.columns.every(c => !isMissingCellValue(r[c])));
         } else {
-            AppState.dataset = AppState.dataset.filter(r => r[col] !== null && r[col] !== undefined && r[col] !== '');
+            AppState.dataset = AppState.dataset.filter(r => !isMissingCellValue(r[col]));
         }
         const dropped = beforeRows - AppState.dataset.length;
         AppState.opsLog.push({ type: 'Drop Missing', details: `Dropped ${dropped} rows in ${col}`, time: new Date().toLocaleTimeString() });
         showToast(`Dropped ${dropped} rows containing nulls.`);
     } else {
-        // Imputation
         const colsToProcess = col === '(all)' ? AppState.columns : [col];
+        let totalImputed = 0;
+        let skippedCols = 0;
         colsToProcess.forEach(targetCol => {
-            const vals = AppState.dataset.map(r => r[targetCol]).filter(v => v !== null && v !== undefined && v !== '');
-            let fill = 0;
-            if (strat === 'mean') {
-                const nums = vals.map(Number).filter(n => !isNaN(n));
-                fill = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0;
-            } else if (strat === 'median') {
-                const nums = vals.map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
-                fill = nums[Math.floor(nums.length / 2)] || 0;
-            } else if (strat === 'mode') {
-                const counts = {};
-                vals.forEach(v => counts[v] = (counts[v] || 0) + 1);
-                fill = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || 'Unknown';
-            } else if (strat === 'constant') {
-                fill = AppState.types[targetCol] === 'numeric' ? 0 : 'Unknown';
-            }
-
-            let imputed = 0;
-            let lastVal = fill;
-            AppState.dataset.forEach(row => {
-                if (row[targetCol] === null || row[targetCol] === undefined || row[targetCol] === '') {
-                    row[targetCol] = strat === 'forward_fill' ? lastVal : fill;
-                    imputed++;
-                } else {
-                    lastVal = row[targetCol];
-                }
-            });
-            AppState.opsLog.push({ type: 'Impute', details: `Imputed ${imputed} cells in ${targetCol} using ${strat}`, time: new Date().toLocaleTimeString() });
+            const outcome = applyImputeToColumn(targetCol, strat, customVal);
+            if (outcome.skipped) skippedCols++;
+            totalImputed += outcome.imputed;
         });
-        showToast(`Imputed missing values using ${strat}`);
+        if (totalImputed === 0 && skippedCols > 0) {
+            showToast(`No cells imputed: ${strat} only applies to numeric columns`, 'fa-triangle-exclamation');
+        } else {
+            showToast(`Imputed ${totalImputed} missing cell(s) using ${strat}`);
+        }
     }
 
     AppState.workingDataset = AppState.dataset;

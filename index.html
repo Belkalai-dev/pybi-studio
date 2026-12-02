@@ -325,11 +325,21 @@
                                         <input type="text" id="vizTitle" class="form-input" placeholder="Chart title" onchange="updateVizPreview()">
                                     </div>
                                     <button class="btn-primary full-width" onclick="addToReport()"><i class="fa-solid fa-plus"></i> Add to report</button>
+                                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+                                        <button class="btn-secondary" style="justify-content:center;" onclick="pinAndStartOtherChart()"><i class="fa-solid fa-layer-group"></i> Add other chart</button>
+                                        <button class="btn-secondary" style="justify-content:center;color:var(--red);" onclick="removeCurrentVizChart()"><i class="fa-solid fa-trash"></i> Remove this chart</button>
+                                    </div>
                                 </div>
 
                                 <div style="display:flex;flex-direction:column;gap:16px;">
                                     <div class="card" style="margin-bottom:0;">
-                                        <h3><i class="fa-solid fa-eye"></i> Preview</h3>
+                                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+                                            <h3 style="margin-bottom:0;"><i class="fa-solid fa-eye"></i> Preview</h3>
+                                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                                <button class="btn-sm" onclick="pinAndStartOtherChart()"><i class="fa-solid fa-plus"></i> Add other chart</button>
+                                                <button class="btn-sm" style="color:var(--red);" onclick="removeCurrentVizChart()"><i class="fa-solid fa-trash"></i> Remove this chart</button>
+                                            </div>
+                                        </div>
                                         <div id="vizPreviewContainer" style="min-height: 350px; display:flex; flex-direction:column; align-items:center; justify-content:center;">
                                             <p class="text-muted">Upload a dataset and configure the chart</p>
                                         </div>
@@ -337,6 +347,7 @@
                                     <div class="card" id="vizSelectedGuideCard" style="margin-bottom:0;"></div>
                                 </div>
                             </div>
+                            <div id="vizBoardSection" style="margin-top: 20px;"></div>
                         </div>
 
                         <div class="tab-content" id="tab-viz-guide">

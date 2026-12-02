@@ -132,54 +132,87 @@ function setExplorerPage(p) {
 }
 
 // ============ TAB 2: COLUMN PROFILE ============
+function fmtStatNum(v, digits = 2) {
+    if (v === null || v === undefined || isNaN(v)) return '—';
+    return Number(v).toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+function getExplorerColumnStats(col) {
+    if (typeof computeColumnStats === 'function') {
+        return computeColumnStats(col);
+    }
+    const data = AppState.dataset || [];
+    const type = AppState.types[col] || 'categorical';
+    const vals = data.map(r => r[col]).filter(v => v !== null && v !== undefined && v !== '');
+    const missing = data.length - vals.length;
+    const pct = data.length ? ((missing / data.length) * 100).toFixed(1) : '0.0';
+    const freqs = {};
+    vals.forEach(v => freqs[v] = (freqs[v] || 0) + 1);
+    const sortedFreq = Object.entries(freqs).sort((a, b) => b[1] - a[1]);
+    let min = null, max = null, q1 = null, q3 = null, iqr = null, range = null, sum = null, mean = null, median = null, variance = null, std = null, skewness = null, zerosCount = 0, negativesCount = 0;
+    if (type === 'numeric') {
+        const nums = vals.map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
+        const n = nums.length;
+        if (n) {
+            min = nums[0]; max = nums[n - 1]; range = max - min;
+            sum = nums.reduce((a, b) => a + b, 0); mean = sum / n;
+            const mid = Math.floor(n / 2);
+            median = n % 2 === 0 ? (nums[mid - 1] + nums[mid]) / 2 : nums[mid];
+            q1 = nums[Math.floor((n - 1) * 0.25)]; q3 = nums[Math.floor((n - 1) * 0.75)]; iqr = q3 - q1;
+            variance = nums.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / n;
+            std = Math.sqrt(variance);
+            skewness = std > 0 ? (nums.reduce((acc, v) => acc + Math.pow((v - mean) / std, 3), 0) / n) : 0;
+            zerosCount = nums.filter(v => v === 0).length;
+            negativesCount = nums.filter(v => v < 0).length;
+        }
+    }
+    return {
+        column: col, type, totalRows: data.length, validCount: vals.length, missing, pct,
+        unique: sortedFreq.length, min, q1, median, mean, q3, max, iqr, range, sum, variance, std, skewness,
+        zerosCount, negativesCount,
+        mode: sortedFreq[0]?.[0] ?? '—', modeFreq: sortedFreq[0]?.[1] ?? 0,
+        modePct: vals.length && sortedFreq[0] ? ((sortedFreq[0][1] / vals.length) * 100).toFixed(1) : '0.0',
+        leastCommon: sortedFreq.length > 1 ? sortedFreq[sortedFreq.length - 1][0] : null,
+        leastCount: sortedFreq.length > 1 ? sortedFreq[sortedFreq.length - 1][1] : 0
+    };
+}
+
 function renderExplorerProfiles() {
     const container = document.getElementById('explorerProfile');
     if (!container || !AppState.dataset) return;
 
     let html = '<div class="profile-grid">';
     AppState.columns.forEach(col => {
-        const type = AppState.types[col] || 'categorical';
-        const vals = AppState.dataset.map(r => r[col]).filter(v => v !== null && v !== undefined && v !== '');
-        const missing = AppState.dataset.length - vals.length;
-        const missingPct = ((missing / AppState.dataset.length) * 100).toFixed(1);
-        const unique = new Set(vals).size;
-
+        const s = getExplorerColumnStats(col);
         let statsHtml = '';
-        if (type === 'numeric') {
-            const nums = vals.map(Number).filter(n => !isNaN(n)).sort((a,b) => a-b);
-            if (nums.length) {
-                const min = nums[0];
-                const max = nums[nums.length - 1];
-                const mean = nums.reduce((a,b) => a+b, 0) / nums.length;
-                const median = nums[Math.floor(nums.length / 2)];
-                statsHtml = `
-                    <div class="profile-stat"><span>Min</span><b>${min.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
-                    <div class="profile-stat"><span>Max</span><b>${max.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
-                    <div class="profile-stat"><span>Mean</span><b>${mean.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
-                    <div class="profile-stat"><span>Median</span><b>${median.toLocaleString(undefined,{maximumFractionDigits:2})}</b></div>
-                `;
-            }
-        } else {
-            // Show top category
-            const freqs = {};
-            vals.forEach(v => freqs[v] = (freqs[v] || 0) + 1);
-            const top = Object.entries(freqs).sort((a,b) => b[1] - a[1])[0];
-            if (top) {
-                statsHtml = `
-                    <div class="profile-stat"><span>Top category</span><b>${top[0]}</b></div>
-                    <div class="profile-stat"><span>Top count</span><b>${top[1]} (${((top[1]/vals.length)*100).toFixed(1)}%)</b></div>
-                `;
-            }
+        if (s.type === 'numeric' && s.min !== null) {
+            statsHtml = `
+                <div class="profile-stat"><span>Min</span><b>${fmtStatNum(s.min)}</b></div>
+                <div class="profile-stat"><span>25% (Q1)</span><b>${fmtStatNum(s.q1)}</b></div>
+                <div class="profile-stat"><span>Median</span><b>${fmtStatNum(s.median)}</b></div>
+                <div class="profile-stat"><span>Mean</span><b>${fmtStatNum(s.mean)}</b></div>
+                <div class="profile-stat"><span>75% (Q3)</span><b>${fmtStatNum(s.q3)}</b></div>
+                <div class="profile-stat"><span>Max</span><b>${fmtStatNum(s.max)}</b></div>
+                <div class="profile-stat"><span>Std Dev</span><b>${fmtStatNum(s.std)}</b></div>
+                <div class="profile-stat"><span>IQR</span><b>${fmtStatNum(s.iqr)}</b></div>
+                <div class="profile-stat"><span>Sum</span><b>${fmtStatNum(s.sum)}</b></div>
+            `;
+        } else if (s.validCount > 0) {
+            statsHtml = `
+                <div class="profile-stat"><span>Top category</span><b>${s.mode}</b></div>
+                <div class="profile-stat"><span>Top count</span><b>${s.modeFreq} (${s.modePct}%)</b></div>
+                ${s.leastCommon !== null ? `<div class="profile-stat"><span>Least common</span><b>${s.leastCommon} (${s.leastCount})</b></div>` : ''}
+            `;
         }
 
         html += `
             <div class="profile-card">
                 <div class="profile-card-title">
                     <span>${col}</span>
-                    <span class="profile-card-type ${type}">${type}</span>
+                    <span class="profile-card-type ${s.type}">${s.type}</span>
                 </div>
-                <div class="profile-stat"><span>Missing</span><b style="${missing > 0 ? 'color:var(--orange);' : ''}">${missing} (${missingPct}%)</b></div>
-                <div class="profile-stat"><span>Unique</span><b>${unique.toLocaleString()}</b></div>
+                <div class="profile-stat"><span>Valid / Missing</span><b style="${s.missing > 0 ? 'color:var(--orange);' : ''}">${s.validCount.toLocaleString()} / ${s.missing} (${s.pct}%)</b></div>
+                <div class="profile-stat"><span>Unique</span><b>${s.unique.toLocaleString()}</b></div>
                 ${statsHtml}
             </div>
         `;
@@ -231,6 +264,59 @@ function renderExplorerQuality() {
                 <div class="kpi-top"><span class="kpi-label">Memory Footprint</span><span class="kpi-icon"><i class="fa-solid fa-hard-drive"></i></span></div>
                 <div class="kpi-value">~${Math.round((JSON.stringify(data).length) / 1024)} KB</div>
                 <div class="kpi-sub">In-memory JSON</div>
+            </div>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+                <h3 style="margin-bottom:0;"><i class="fa-solid fa-square-root-variable" style="color:var(--accent);"></i> Descriptive Statistics Summary</h3>
+                <span class="pill" style="margin:0;">${cols.length} columns</span>
+            </div>
+            <p class="text-muted" style="margin-bottom:14px;">Count, missingness, uniqueness, Min, Q1, Median, Mean, Q3, Max, Std Dev, IQR, and Skewness across all fields.</p>
+            <div class="table-responsive" style="max-height:380px;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Column</th>
+                            <th>Type</th>
+                            <th>Count</th>
+                            <th>Missing</th>
+                            <th>Unique</th>
+                            <th>Min</th>
+                            <th>Q1 (25%)</th>
+                            <th>Median (50%)</th>
+                            <th>Mean</th>
+                            <th>Q3 (75%)</th>
+                            <th>Max</th>
+                            <th>Std Dev</th>
+                            <th>IQR</th>
+                            <th>Skew</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${cols.map(c => {
+                            const s = getExplorerColumnStats(c);
+                            return `
+                                <tr>
+                                    <td><b>${c}</b></td>
+                                    <td><span class="profile-card-type ${s.type}" style="font-size:9px;">${s.type}</span></td>
+                                    <td>${s.validCount.toLocaleString()}</td>
+                                    <td style="${s.missing > 0 ? 'color:var(--orange);font-weight:600;' : ''}">${s.missing.toLocaleString()} (${s.pct}%)</td>
+                                    <td>${s.unique.toLocaleString()}</td>
+                                    <td>${fmtStatNum(s.min, 3)}</td>
+                                    <td>${fmtStatNum(s.q1, 3)}</td>
+                                    <td>${fmtStatNum(s.median, 3)}</td>
+                                    <td>${fmtStatNum(s.mean, 3)}</td>
+                                    <td>${fmtStatNum(s.q3, 3)}</td>
+                                    <td>${fmtStatNum(s.max, 3)}</td>
+                                    <td>${fmtStatNum(s.std, 3)}</td>
+                                    <td>${fmtStatNum(s.iqr, 3)}</td>
+                                    <td>${fmtStatNum(s.skewness, 2)}</td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
             </div>
         </div>
 
@@ -347,41 +433,37 @@ function inspectColumn(col) {
     container.innerHTML = html;
 
     if (type === 'numeric') {
+        const s = getExplorerColumnStats(col);
         const nums = vals.map(Number).filter(n => !isNaN(n)).sort((a,b) => a-b);
         if (nums.length) {
-            const min = nums[0];
-            const max = nums[nums.length - 1];
-            const sum = nums.reduce((a,b) => a+b, 0);
-            const mean = sum / nums.length;
-            const mid = Math.floor(nums.length / 2);
-            const median = nums.length % 2 === 0 ? (nums[mid - 1] + nums[mid]) / 2 : nums[mid];
-            const q1 = nums[Math.floor(nums.length * 0.25)];
-            const q3 = nums[Math.floor(nums.length * 0.75)];
-            const variance = nums.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / nums.length;
-            const std = Math.sqrt(variance);
-
             document.getElementById('inspectorStatsTable').innerHTML = `
-                <div class="summary-row"><span class="summary-label">Count</span><span class="summary-value">${nums.length.toLocaleString()}</span></div>
-                <div class="summary-row"><span class="summary-label">Mean</span><span class="summary-value">${mean.toLocaleString(undefined,{maximumFractionDigits:3})}</span></div>
-                <div class="summary-row"><span class="summary-label">Std Dev</span><span class="summary-value">${std.toLocaleString(undefined,{maximumFractionDigits:3})}</span></div>
-                <div class="summary-row"><span class="summary-label">Min</span><span class="summary-value">${min.toLocaleString()}</span></div>
-                <div class="summary-row"><span class="summary-label">25% (Q1)</span><span class="summary-value">${q1.toLocaleString()}</span></div>
-                <div class="summary-row"><span class="summary-label">50% (Median)</span><span class="summary-value">${median.toLocaleString()}</span></div>
-                <div class="summary-row"><span class="summary-label">75% (Q3)</span><span class="summary-value">${q3.toLocaleString()}</span></div>
-                <div class="summary-row"><span class="summary-label">Max</span><span class="summary-value">${max.toLocaleString()}</span></div>
-                <div class="summary-row"><span class="summary-label">Interquartile Range (IQR)</span><span class="summary-value">${(q3 - q1).toFixed(2)}</span></div>
+                <div class="summary-row"><span class="summary-label">Count (Valid / Missing)</span><span class="summary-value">${s.validCount.toLocaleString()} / ${s.missing.toLocaleString()} (${s.pct}%)</span></div>
+                <div class="summary-row"><span class="summary-label">Unique Values</span><span class="summary-value">${s.unique.toLocaleString()}</span></div>
+                <div class="summary-row"><span class="summary-label">Sum</span><span class="summary-value">${fmtStatNum(s.sum, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Mean</span><span class="summary-value">${fmtStatNum(s.mean, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Std Dev</span><span class="summary-value">${fmtStatNum(s.std, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Variance</span><span class="summary-value">${fmtStatNum(s.variance, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Min</span><span class="summary-value">${fmtStatNum(s.min, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">25% (Q1)</span><span class="summary-value">${fmtStatNum(s.q1, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">50% (Median)</span><span class="summary-value">${fmtStatNum(s.median, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">75% (Q3)</span><span class="summary-value">${fmtStatNum(s.q3, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Max</span><span class="summary-value">${fmtStatNum(s.max, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Range (Max - Min)</span><span class="summary-value">${fmtStatNum(s.range, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Interquartile Range (IQR)</span><span class="summary-value">${fmtStatNum(s.iqr, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Skewness</span><span class="summary-value">${fmtStatNum(s.skewness, 3)}</span></div>
+                <div class="summary-row"><span class="summary-label">Zeros / Negatives</span><span class="summary-value">${s.zerosCount.toLocaleString()} / ${s.negativesCount.toLocaleString()}</span></div>
             `;
 
             // Draw Histogram
             const bins = 10;
-            const step = (max - min) / bins || 1;
+            const step = (s.max - s.min) / bins || 1;
             const counts = Array(bins).fill(0);
             const labels = [];
             for (let b = 0; b < bins; b++) {
-                labels.push(`${(min + b * step).toFixed(1)}`);
+                labels.push(`${(s.min + b * step).toFixed(1)}`);
             }
             nums.forEach(n => {
-                let idx = Math.floor((n - min) / step);
+                let idx = Math.floor((n - s.min) / step);
                 if (idx >= bins) idx = bins - 1;
                 counts[idx]++;
             });
@@ -389,6 +471,7 @@ function inspectColumn(col) {
         }
     } else {
         // Categorical
+        const s = getExplorerColumnStats(col);
         const freqs = {};
         vals.forEach(v => freqs[v] = (freqs[v] || 0) + 1);
         const sorted = Object.entries(freqs).sort((a,b) => b[1] - a[1]);
@@ -397,6 +480,9 @@ function inspectColumn(col) {
         document.getElementById('inspectorStatsTable').innerHTML = `
             <div class="summary-row"><span class="summary-label">Distinct Categories</span><span class="summary-value">${sorted.length.toLocaleString()}</span></div>
             <div class="summary-row"><span class="summary-label">Total Valid Values</span><span class="summary-value">${vals.length.toLocaleString()}</span></div>
+            <div class="summary-row"><span class="summary-label">Missing Values</span><span class="summary-value">${s.missing.toLocaleString()} (${s.pct}%)</span></div>
+            <div class="summary-row"><span class="summary-label">Top Category (Mode)</span><span class="summary-value">${s.mode} (${s.modePct}%)</span></div>
+            ${s.leastCommon !== null ? `<div class="summary-row"><span class="summary-label">Least Common</span><span class="summary-value">${s.leastCommon} (${s.leastCount})</span></div>` : ''}
             <h4 style="margin:14px 0 8px;">Top Categories:</h4>
             ${top10.map(([cat, c]) => `
                 <div class="summary-row">

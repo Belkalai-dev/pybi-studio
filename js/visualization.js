@@ -774,26 +774,196 @@ function aggregateData(data, xCol, yCol, agg) {
     };
 }
 
+function createChartSpecFromViz(vizData) {
+    return {
+        id: 'chart_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        type: vizData.type,
+        x: vizData.xCol,
+        y: vizData.yCol,
+        agg: vizData.agg,
+        title: vizData.title,
+        labels: vizData.chartData.labels,
+        values: vizData.chartData.values,
+        extraOptions: vizData.extraOptions || {}
+    };
+}
+
 function addToReport() {
     if (!AppState.currentVizData) {
         showToast('Generate a chart preview first', 'fa-triangle-exclamation');
         return;
     }
-    const spec = {
-        id: 'chart_' + Date.now(),
-        type: AppState.currentVizData.type,
-        x: AppState.currentVizData.xCol,
-        y: AppState.currentVizData.yCol,
-        agg: AppState.currentVizData.agg,
-        title: AppState.currentVizData.title,
-        labels: AppState.currentVizData.chartData.labels,
-        values: AppState.currentVizData.chartData.values,
-        extraOptions: AppState.currentVizData.extraOptions || {}
-    };
+    const spec = createChartSpecFromViz(AppState.currentVizData);
     AppState.charts.push(spec);
     updateDatasetCard();
     showToast(`Added '${spec.title}' to Report (${AppState.charts.length} charts)`);
     if (typeof renderReportPage === 'function') renderReportPage();
+}
+
+function pinAndStartOtherChart() {
+    if (!AppState.dataset) {
+        showToast('Upload a dataset first', 'fa-triangle-exclamation');
+        return;
+    }
+    if (!AppState.currentVizData) {
+        updateVizPreview();
+    }
+    if (!AppState.currentVizData) {
+        showToast('Configure a chart first before adding another', 'fa-triangle-exclamation');
+        return;
+    }
+
+    AppState.vizBoard = AppState.vizBoard || [];
+    const spec = createChartSpecFromViz(AppState.currentVizData);
+    AppState.vizBoard.push(spec);
+    renderVizBoard();
+
+    // Advance chart type / clear custom title so the user can build the next chart right away
+    const titleInput = document.getElementById('vizTitle');
+    if (titleInput) titleInput.value = '';
+    const typeSel = document.getElementById('vizChartType');
+    if (typeSel && typeSel.options.length > 1) {
+        typeSel.selectedIndex = (typeSel.selectedIndex + 1) % typeSel.options.length;
+        onVizChartTypeChange();
+    } else {
+        updateVizPreview();
+    }
+
+    showToast(`Saved '${spec.title}' to Visualization Studio — ready to build your next chart!`);
+}
+
+function removeCurrentVizChart() {
+    if (typeof chartInstances !== 'undefined' && chartInstances['vizCanvas']) {
+        chartInstances['vizCanvas'].destroy();
+        delete chartInstances['vizCanvas'];
+    }
+    const canvas = document.getElementById('vizCanvas');
+    if (canvas && typeof Chart !== 'undefined') {
+        const existing = Chart.getChart(canvas);
+        if (existing) existing.destroy();
+    }
+    AppState.currentVizData = null;
+    const titleInput = document.getElementById('vizTitle');
+    if (titleInput) titleInput.value = '';
+    const container = document.getElementById('vizPreviewContainer');
+    if (container) {
+        container.innerHTML = `
+            <div class="empty-state" style="padding:30px 16px;">
+                <i class="fa-solid fa-chart-column"></i>
+                <p>This chart has been removed from preview.</p>
+                <div style="margin-top:12px;">
+                    <button class="btn-secondary" onclick="updateVizPreview()"><i class="fa-solid fa-rotate-right"></i> Build New Chart Preview</button>
+                </div>
+            </div>
+        `;
+    }
+    showToast('Current chart removed from preview');
+}
+
+function renderVizBoard() {
+    const section = document.getElementById('vizBoardSection');
+    if (!section) return;
+    const board = AppState.vizBoard || [];
+    if (!board.length) {
+        section.innerHTML = '';
+        return;
+    }
+
+    section.innerHTML = `
+        <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+                <div>
+                    <h3 style="margin-bottom:4px;"><i class="fa-solid fa-layer-group"></i> Added Charts in Visualization Studio (${board.length})</h3>
+                    <p class="text-muted">Compare multiple charts side by side, edit any chart, send to Report Builder, or remove individual charts.</p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="btn-primary btn-sm" onclick="addAllVizBoardToReport()"><i class="fa-solid fa-file-circle-plus"></i> Add All to Report</button>
+                    <button class="btn-secondary btn-sm" style="color:var(--red);" onclick="clearVizBoard()"><i class="fa-solid fa-trash"></i> Remove All</button>
+                </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(360px, 1fr));gap:18px;">
+                ${board.map((c, i) => `
+                    <div class="card" style="margin-bottom:0;border:1px solid var(--line);">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+                            <div style="font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${c.title}">${c.title}</div>
+                            <div style="display:flex;gap:4px;flex-shrink:0;">
+                                <button class="btn-sm" title="Load into Builder" onclick="editVizBoardChart(${i})"><i class="fa-solid fa-pen"></i></button>
+                                <button class="btn-sm" title="Add to Report" onclick="addVizBoardChartToReport(${i})"><i class="fa-solid fa-plus"></i> Report</button>
+                                <button class="btn-sm" title="Remove this chart" style="color:var(--red);" onclick="removeVizBoardChart(${i})"><i class="fa-solid fa-trash"></i></button>
+                            </div>
+                        </div>
+                        <div style="height:240px;position:relative;">
+                            <canvas id="vizBoardCanvas_${i}"></canvas>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:var(--muted);">
+                            <span>${c.type} · ${c.agg || 'val'} of ${c.y} by ${c.x}</span>
+                            <span>${c.labels?.length || 0} groups</span>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+    `;
+
+    requestAnimationFrame(() => {
+        board.forEach((c, i) => {
+            renderChart(`vizBoardCanvas_${i}`, c.type, c.labels, c.values, '', c.extraOptions || {});
+        });
+    });
+}
+
+function removeVizBoardChart(idx) {
+    if (!AppState.vizBoard || idx < 0 || idx >= AppState.vizBoard.length) return;
+    const removed = AppState.vizBoard.splice(idx, 1)[0];
+    renderVizBoard();
+    showToast(`Removed '${removed.title}'`);
+}
+
+function clearVizBoard() {
+    AppState.vizBoard = [];
+    renderVizBoard();
+    showToast('Removed all added charts from Visualization Studio');
+}
+
+function editVizBoardChart(idx) {
+    const c = AppState.vizBoard?.[idx];
+    if (!c) return;
+    const typeSel = document.getElementById('vizChartType');
+    const xSel = document.getElementById('vizXAxis');
+    const ySel = document.getElementById('vizYAxis');
+    const aggSel = document.getElementById('vizAgg');
+    const titleInput = document.getElementById('vizTitle');
+    if (typeSel) typeSel.value = c.type;
+    if (xSel) xSel.value = c.x;
+    if (ySel) ySel.value = c.y;
+    if (aggSel) aggSel.value = c.agg || 'sum';
+    if (titleInput) titleInput.value = c.title;
+    onVizChartTypeChange();
+    showToast(`Loaded '${c.title}' into Chart Builder`);
+}
+
+function addVizBoardChartToReport(idx) {
+    const c = AppState.vizBoard?.[idx];
+    if (!c) return;
+    const clone = JSON.parse(JSON.stringify(c));
+    clone.id = 'chart_' + Date.now() + '_' + idx;
+    AppState.charts.push(clone);
+    updateDatasetCard();
+    if (typeof renderReportPage === 'function') renderReportPage();
+    showToast(`Added '${clone.title}' to Report (${AppState.charts.length} charts)`);
+}
+
+function addAllVizBoardToReport() {
+    const board = AppState.vizBoard || [];
+    if (!board.length) return;
+    board.forEach((c, idx) => {
+        const clone = JSON.parse(JSON.stringify(c));
+        clone.id = 'chart_' + Date.now() + '_' + idx;
+        AppState.charts.push(clone);
+    });
+    updateDatasetCard();
+    if (typeof renderReportPage === 'function') renderReportPage();
+    showToast(`Added ${board.length} chart(s) to Report`);
 }
 
 function downloadVizData() {
